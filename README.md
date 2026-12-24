@@ -1,9 +1,10 @@
 # NOVA-MAS: Modular AI Multi-Agent System
 
 NOVA-MAS is a modular, asynchronous AI workspace built with FastAPI, PostgreSQL,
-Redis, OpenAI's API, and a responsive browser frontend. It combines a lightweight
-intent planner and agent router with specialized agents, cookie-based
-authentication, persistent user profiles, and OTP or Google sign-in.
+Redis, Gemini with optional OpenAI fallback, and a responsive browser frontend.
+It combines a lightweight intent planner and agent router with coding, research,
+and website-builder agents, Google or email-code sign-in, and personalized user
+profiles.
 
 This document is the single reference for project purpose, architecture,
 specializations, runtime flows, APIs, configuration, storage, security,
@@ -15,17 +16,20 @@ NOVA-MAS provides a chat interface for software-development and general research
 tasks. The MVP is intentionally small:
 
 - A keyword-based planner creates one subtask from one user query.
-- A router selects the Code Agent or Research Agent.
+- A router selects the Code Agent, Research Agent, or Builder Agent.
 - An orchestrator executes the selected agent and returns a conversation ID,
   agent name, and answer.
-- Signed-in users receive profile context; anonymous users can still use chat.
-- Authentication uses email OTP, phone OTP, or Google sign-in.
+- Signed-in users receive profile context; onboarding can be tailored to
+  professionals, students, learners, or people seeking new skills.
+- Authentication uses email OTP or Google sign-in.
+- The Builder Agent creates website previews and downloadable HTML.
 - PostgreSQL stores accounts and profiles.
 - Redis stores OTP state, request limits, and rotating refresh-session state.
 - The static frontend is served directly by FastAPI.
 
-Chat is disabled until `OPENAI_API_KEY` is configured. Health checks remain
-available without model credentials.
+Chat is disabled until `GEMINI_API_KEY` or `OPENAI_API_KEY` is configured.
+Gemini is primary when both are set, with OpenAI as fallback. Health checks
+remain available without model credentials.
 
 ## 2. System Architecture
 
@@ -48,16 +52,20 @@ flowchart TD
     CHAT --> ORCH[Orchestrator]
     ORCH --> PLAN[Planner]
     PLAN -->|code keywords| CODE[Code Subtask]
+    PLAN -->|website requests| BUILD[Builder Subtask]
     PLAN -->|other queries| RESEARCH[Research Subtask]
     CODE --> ROUTER[Router]
+    BUILD --> ROUTER
     RESEARCH --> ROUTER
     ROUTER --> CODEAGENT[Code Agent]
+    ROUTER --> BUILDERAGENT[Builder Agent]
     ROUTER --> RESEARCHAGENT[Research Agent]
 
     CODEAGENT --> BASE[Base Agent]
+    BUILDERAGENT --> BASE
     RESEARCHAGENT --> BASE
-    BASE --> OPENAI[OpenAI Chat Completions]
-    OPENAI --> BASE
+    BASE --> MODEL[Gemini; OpenAI fallback]
+    MODEL --> BASE
     BASE --> ORCH
     ORCH --> RESPONSE[Chat Response]
     RESPONSE --> F
@@ -79,14 +87,15 @@ flowchart TD
 | Component | Responsibility | Specialization |
 |---|---|---|
 | Browser frontend | User interaction | Chat composer, conversation rendering, recent prompt, suggested prompts, light/dark theme, and local conversation state |
-| FastAPI application | HTTP and lifecycle | CORS, health check, static frontend hosting, Redis lifecycle, OpenAI client lifecycle, routers, and dependencies |
+| FastAPI application | HTTP and lifecycle | CORS, health check, static frontend hosting, Redis lifecycle, model-provider lifecycle, routers, and dependencies |
 | Chat endpoint | Request entry point | Validates chat input, resolves optional login, loads profile context, delegates to the orchestrator |
-| Planner | Intent classification | Converts one query into one `Subtask`; routes code-like queries to `code` and other queries to `research` |
+| Planner | Intent classification | Converts one query into one `Subtask`; routes website requests to `builder`, code-like requests to `code`, and other queries to `research` |
 | Router | Agent dispatch | Maps a subtask type to a registered agent and rejects unknown agent types |
 | Orchestrator | Agent workflow | Plans, routes, invokes exactly one agent, generates a conversation ID when absent, and builds the response |
-| Base Agent | Provider integration | Stores provider client/model, adds profile context, uses OpenAI chat completions, and rejects empty model output |
+| Base Agent | Provider integration | Adds profile context, calls the configured Gemini/OpenAI provider, and rejects empty model output |
 | Code Agent | Software engineering | Gives practical coding help, explains assumptions, and calls out implementation risks |
 | Research Agent | General research | Gives clear answers, distinguishes established facts from uncertainty, and avoids inventing citations |
+| Builder Agent | Website creation | Creates standalone HTML for sandboxed preview and download |
 | Profile memory | Personalization | Loads name, profession, goal, preferred response mode, and completion state for chat context |
 | Authentication router | Identity | Email OTP, phone OTP, Google sign-in, refresh, logout, and current-user lookup |
 | OTP service | Passwordless verification | Generates six-digit codes, stores HMAC digests, expires codes after five minutes, limits attempts and requests |
@@ -111,7 +120,7 @@ sequenceDiagram
     participant Planner
     participant Router
     participant Agent as Specialized Agent
-    participant OpenAI
+    participant Model as Gemini/OpenAI
 
     User->>UI: Enter a query
     UI->>API: POST /chat
@@ -125,23 +134,24 @@ sequenceDiagram
     Orchestrator->>Planner: Plan query
     Planner-->>Orchestrator: One subtask
     Orchestrator->>Router: Route subtask
-    Router-->>Orchestrator: Code or Research Agent
+    Router-->>Orchestrator: Code, Research, or Builder Agent
     Orchestrator->>Agent: Respond with profile context
-    Agent->>OpenAI: System instructions and user message
-    OpenAI-->>Agent: Model response
+    Agent->>Model: System instructions and user message
+    Model-->>Agent: Model response
     Agent-->>Orchestrator: Text answer
     Orchestrator-->>API: Conversation ID, agent, answer
     API-->>UI: ChatResponse
     UI-->>User: Render response
 ```
 
-The planner matches these code keywords case-insensitively:
+The planner routes website-building prompts (or explicit build mode) to the
+Builder Agent. It matches these code keywords case-insensitively:
 
 `code`, `program`, `debug`, `error`, `function`, `script`, `software`, `implement`
 
-If no code keyword appears, the query is sent to the Research Agent. The MVP
-plans and executes only the first subtask; there is no parallel execution or
-multi-subtask aggregation yet.
+If no website or code keyword matches, the query is sent to the Research Agent.
+The MVP plans and executes only the first subtask; there is no parallel
+execution or multi-subtask aggregation yet.
 
 ### 4.2 Authentication flow
 
@@ -206,6 +216,7 @@ The profile is a one-to-one child of `users`.
 | `avatar_url` | Optional profile image URL |
 | `profession` | Professional context for answers |
 | `goal` | The user's current objective |
+| `background_type` | `professional`, `student`, `learner`, or `skill_seeker` |
 | `preferred_response_mode` | `developer`, `business`, `minimal`, or `educational` |
 | `is_profile_complete` | True when name, profession, and goal are populated |
 | `created_at` | Profile creation timestamp |
@@ -242,7 +253,12 @@ Chat response:
 }
 ```
 
-An empty query returns `422`. Chat without `OPENAI_API_KEY` returns `503`.
+Website Builder responses also include an `artifact` with `kind`, `filename`,
+and generated HTML `content`. The frontend displays it in a sandboxed preview
+and provides an HTML download.
+
+An empty query returns `422`. Chat without either `GEMINI_API_KEY` or
+`OPENAI_API_KEY` returns `503`.
 
 ### 6.2 Authentication
 
@@ -289,12 +305,15 @@ The frontend is plain HTML, CSS, and JavaScript under `frontend/`.
 - New-conversation reset
 - Light/dark theme persisted in `localStorage`
 - Conversation ID persisted in `localStorage`
+- Google and email-code sign-in, account creation, and profile onboarding
+- Adaptive profile choices for professionals, students, learners, and skill seekers
+- Website Builder mode with preview and HTML download
 - System status and error messages
 - Responsive desktop/mobile layout
 
 The frontend sends `/chat` requests with `Content-Type: application/json`.
-The agent directory control is a placeholder and currently reports that routing
-is available for research and coding agents.
+The Agents directory remains a placeholder; chat requests are routed to coding,
+research, or builder agents.
 
 ## 8. Configuration
 
@@ -316,6 +335,8 @@ Copy-Item .env.example .env
 | `ACCESS_TOKEN_MINUTES` | `20` | Access-token lifetime |
 | `REFRESH_TOKEN_DAYS` | `14` | Refresh-token lifetime |
 | `GOOGLE_CLIENT_ID` | None | Google Identity Services audience |
+| `GEMINI_API_KEY` | None | Primary model provider; enables chat |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model |
 | `SMTP_HOST` | None | SMTP server |
 | `SMTP_PORT` | `587` | SMTP port |
 | `SMTP_USERNAME` | None | SMTP login |
@@ -326,7 +347,7 @@ Copy-Item .env.example .env
 | `TWILIO_ACCOUNT_SID` | None | Twilio account |
 | `TWILIO_AUTH_TOKEN` | None | Twilio authentication token |
 | `TWILIO_FROM_NUMBER` | None | Twilio sender number |
-| `OPENAI_API_KEY` | None | Enables chat agents |
+| `OPENAI_API_KEY` | None | Optional model provider or Gemini fallback |
 | `OPENAI_MODEL` | `gpt-4.1-mini` | OpenAI chat model |
 
 In development, email and SMS OTP codes are written to application logs rather
@@ -340,7 +361,7 @@ than sent externally. Production requires SMTP or Twilio settings and
 - Python 3.12 or later
 - PostgreSQL 15 or later
 - Redis 7 or later
-- OpenAI API key for chat
+- Gemini API key or OpenAI API key for chat
 - SMTP or Twilio credentials only for production OTP delivery
 
 ### 9.2 Install and configure
@@ -352,7 +373,9 @@ python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-Set the database, Redis, JWT, OTP, and OpenAI values in `.env`.
+Set `DATABASE_URL`, `REDIS_URL`, and distinct random values of at least 32
+characters for `JWT_SECRET_KEY` and `OTP_HASH_SECRET`. Set `GEMINI_API_KEY` or
+`OPENAI_API_KEY` to enable chat. Configure `GOOGLE_CLIENT_ID` for Google sign-in.
 
 ### 9.3 Run database migrations
 
@@ -366,8 +389,26 @@ alembic upgrade head
 uvicorn backend.main:app --reload
 ```
 
-Open `http://127.0.0.1:8000`. FastAPI documentation is normally available at
-`/docs`, and the static chat UI is available at `/`.
+Open `http://localhost:8000` for Google sign-in. FastAPI documentation is
+normally available at `/docs`, and the static chat UI is available at `/`.
+
+### 9.5 Troubleshooting authentication and chat
+
+- **Google `invalid_client` or “no registered origin”:** Use a Google OAuth
+  Web client ID. Add `http://localhost` and `http://localhost:8000` under
+  Authorized JavaScript origins in Google Cloud Console, then open NOVA at
+  `http://localhost:8000` (not `127.0.0.1`). The browser flow needs the client
+  ID; do not put the OAuth client secret in the frontend.
+- **“Email verification is not configured”:** Set `OTP_HASH_SECRET` to a
+  private random value at least 32 characters long, then restart the server.
+- **Authentication returns a database or storage error:** Make sure PostgreSQL
+  and Redis are running, `DATABASE_URL` and `REDIS_URL` point to them, and run
+  `alembic upgrade head`.
+- **Chat says NOVA cannot process the request:** Configure a valid Gemini key
+  (or OpenAI key), check the provider quota/network, and inspect the server log
+  for the provider's reported failure.
+- In development, email verification codes are written to the server log unless
+  SMTP is configured. Never commit `.env` or paste API keys into source files.
 
 For a separate Next.js frontend, set `FRONTEND_ORIGINS` to its exact origin and
 use `credentials: "include"` on browser requests. Serve both applications over
@@ -381,13 +422,14 @@ backend/
   config.py               Environment settings
   database.py             Async SQLAlchemy engine and session dependency
   agents/
-    base_agent.py         Shared OpenAI completion behavior
+    base_agent.py         Shared model-provider behavior
     orchestrator.py       Planning, routing, and response assembly
     planner.py            Keyword-based subtask classification
     router.py             Subtask-to-agent dispatch
     specialized/
       code_agent.py       Software-engineering specialization
       research_agent.py   Research and explanation specialization
+      builder_agent.py    Website generation and preview artifact
   memory/
     user_profile.py       Signed-in profile-context loader
   migrations/
@@ -462,8 +504,8 @@ The current release is an architecture MVP, not a complete production agent plat
 | Memory | One-time profile context | Persistent conversation history and scoped long-term memory |
 | Retrieval | No web or knowledge search | Search tools, documents, vector storage, and citations |
 | Streaming | Complete response only | Server-Sent Events or WebSockets |
-| Agent catalog | Code and Research | Data, QA, writing, planning, and domain specialists |
-| Frontend | Static FastAPI-served UI | Full Next.js or SPA authentication and account UI |
+| Agent catalog | Code, Research, and Builder | Data, QA, writing, planning, and domain specialists |
+| Frontend | Static FastAPI-served UI with authentication and profile onboarding | Full Next.js or SPA migration |
 | Observability | Application logging | Structured traces, metrics, cost tracking, and evaluation |
 | Deployment | Local/service configuration | Containers, migrations in release, secrets management, and autoscaling |
 
@@ -475,7 +517,8 @@ NOVA-MAS demonstrates a clear separation of responsibilities:
 2. JWT and profile dependencies establish optional or required user context.
 3. The planner converts a query into a subtask.
 4. The router selects a specialized agent.
-5. The Base Agent applies profile context and calls OpenAI.
+5. The Base Agent applies profile context and calls Gemini or the configured
+   OpenAI provider.
 6. PostgreSQL persists identity and profile data.
 7. Redis protects OTP and refresh-session operations.
 8. The browser renders the response and maintains local workspace state.
