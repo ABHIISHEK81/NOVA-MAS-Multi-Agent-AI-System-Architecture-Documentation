@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f7f8fb" />
+    <meta
+      name="description"
+      content="NOVA is your collaborative AI workspace for research, coding, and complex tasks."
+    />
+    <title>NOVA — AI workspace</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Main navigation">
+        <a class="brand" href="/" aria-label="NOVA home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M16 3.5 28.5 16 16 28.5 3.5 16 16 3.5Z" stroke="currentColor" stroke-width="1.5" />
+              <path d="M16 9 23 16l-7 7-7-7 7-7Z" fill="currentColor" />
+              <circle cx="16" cy="16" r="2" fill="#19243a" />
+            </svg>
+          </span>
+          <span class="brand-name">NOVA<span class="brand-period">.</span></span>
+          <span class="brand-version">MAS</span>
+        </a>
+
+        <button class="new-chat-button" id="new-chat" type="button">
+          <span aria-hidden="true">＋</span> New conversation
+          <kbd>⌘ K</kbd>
+        </button>
+
+        <div class="sidebar-section">
+          <p class="section-label">WORKSPACE</p>
+          <a class="nav-link active" href="/" aria-current="page">
+            <span class="nav-icon" aria-hidden="true">◉</span> Chat
+          </a>
+          <a class="nav-link" href="#agents" id="agents-link">
+            <span class="nav-icon" aria-hidden="true">✳</span> Agents
+            <span class="coming-soon">SOON</span>
+          </a>
+        </div>
+
+        <div class="sidebar-section recent-section">
+          <p class="section-label">RECENT</p>
+          <p class="empty-recent" id="recent-label">Your conversations will appear here</p>
+          <button class="recent-item" id="recent-conversation" type="button" hidden></button>
+        </div>
+
+        <div class="sidebar-footer">
+          <div class="workspace-card">
+            <span class="workspace-avatar">N</span>
+            <span class="workspace-copy"><strong>Personal workspace</strong><small>Free plan</small></span>
+            <span class="workspace-menu" aria-hidden="true">···</span>
+          </div>
+          <div class="sidebar-footnote"><span class="status-dot"></span> NOVA MAS <span>v1.0</span></div>
+        </div>
+      </aside>
+
+      <main class="main-panel">
+        <header class="topbar">
+          <div class="breadcrumb"><span>Workspace</span><span class="breadcrumb-separator">/</span><strong>Chat</strong></div>
+          <div class="topbar-actions">
+            <div class="system-status"><span class="status-dot"></span><span id="connection-label">System ready</span></div>
+            <button class="icon-button" id="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle color theme">◐</button>
+            <button class="profile-button" type="button" aria-label="User profile">JD</button>
+          </div>
+        </header>
+
+        <section class="chat-layout" aria-label="NOVA chat">
+          <div class="welcome-content" id="welcome">
+            <div class="hero-orbit" aria-hidden="true">
+              <span class="orbit orbit-one"></span><span class="orbit orbit-two"></span>
+              <span class="orbit-core"><svg viewBox="0 0 32 32" fill="none"><path d="M16 3.5 28.5 16 16 28.5 3.5 16 16 3.5Z" stroke="currentColor" stroke-width="1.5"/><path d="M16 9 23 16l-7 7-7-7 7-7Z" fill="currentColor"/><circle cx="16" cy="16" r="2" fill="#fff"/></svg></span>
+              <span class="orbit-spark spark-one">✦</span><span class="orbit-spark spark-two">✧</span>
+            </div>
+            <div class="eyebrow"><span class="status-dot"></span> YOUR AI WORKSPACE</div>
+            <h1>Good ideas start<br />with a <span>conversation.</span></h1>
+            <p class="hero-description">I'm NOVA, your team of specialized AI agents. What can we figure out together?</p>
+
+            <div class="prompt-grid" aria-label="Suggested prompts">
+              <button class="prompt-card" type="button" data-prompt="Help me plan and build a new web app">
+                <span class="prompt-icon lavender">⌘</span><span><strong>Build something</strong><small>Plan and create a web app</small></span><span class="prompt-arrow">↗</span>
+              </button>
+              <button class="prompt-card" type="button" data-prompt="Research the latest trends in AI agents and summarize the key findings">
+                <span class="prompt-icon mint">⌕</span><span><strong>Explore a topic</strong><small>Research with a clear summary</small></span><span class="prompt-arrow">↗</span>
+              </button>
+              <button class="prompt-card" type="button" data-prompt="Help me debug this Python code: ">
+                <span class="prompt-icon peach">{ }</span><span><strong>Solve a problem</strong><small>Get help from the right agent</small></span><span class="prompt-arrow">↗</span>
+              </button>
+              <button class="prompt-card" type="button" data-prompt="Break down my project into clear, actionable steps">
+                <span class="prompt-icon blue">↗</span><span><strong>Make a plan</strong><small>Turn an idea into next steps</small></span><span class="prompt-arrow">↗</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="conversation" id="conversation" aria-live="polite" aria-label="Conversation messages" hidden></div>
+
+          <div class="composer-wrap">
+            <form class="composer" id="chat-form">
+              <label class="sr-only" for="message-input">Message NOVA</label>
+              <textarea id="message-input" name="query" rows="1" maxlength="20000" placeholder="Ask NOVA anything..." required></textarea>
+              <div class="composer-bottom">
+                <div class="composer-tools">
+                  <span class="agent-indicator"><span class="status-dot"></span> Agents ready</span>
+                  <span class="tool-divider"></span>
+                  <span class="composer-hint">Be specific for better results</span>
+                </div>
+                <button class="send-button" id="send-button" type="submit" aria-label="Send message">
+                  <span>Send</span><span aria-hidden="true">↑</span>
+                </button>
+              </div>
+            </form>
+            <p class="disclaimer">NOVA can make mistakes. Verify important information.</p>
+          </div>
+        </section>
+      </main>
+    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>
